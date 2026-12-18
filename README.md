@@ -43,7 +43,7 @@ Mods/
 
 The mod follows the official [SMODS Making Your First Mod guide](https://docs.smods.dev/Guides/Your-First-Mod/) and the current [SMODS metadata format](https://docs.smods.dev/API%20Documentation/Mod-Metadata/).
 
-The implementation intentionally uses the existing reroll button rather than creating a second UI button. On current Steamodded versions it uses `SMODS.get_next_vouchers()` and `SMODS.add_voucher_to_shop()` so `G.GAME.current_round.voucher` keeps its required array-plus-`spawn` table structure. A vanilla fallback remains for environments without those helpers. Booster selection uses `get_pack('shop_pack')`, and the existing shop CardAreas are reused.
+The implementation intentionally uses the existing reroll button rather than creating a second UI button. On current Steamodded versions it uses `SMODS.get_next_vouchers()` and `SMODS.add_voucher_to_shop()` so `G.GAME.current_round.voucher` keeps its required array-plus-`spawn` table structure. It also repairs the invalid Voucher state written by v0.1.1 when an affected save next enters the shop. A vanilla fallback remains for environments without those helpers. Booster selection uses `get_pack('shop_pack')`, and the existing shop CardAreas are reused.
 
 ## Compatibility
 
