@@ -27,7 +27,8 @@ local function reroll_shop_vouchers()
     local old_cards = snapshot_cards(area)
 
     for _, old_card in ipairs(old_cards) do
-        local voucher_key = get_next_voucher_key()
+        -- Voucher Tag stock uses the separate tag pool in vanilla.
+        local voucher_key = get_next_voucher_key(not old_card.shop_voucher)
         local voucher_center = voucher_key and G.P_CENTERS[voucher_key]
 
         -- If the pool does not resolve to a registered center, keep the
