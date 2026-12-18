@@ -10,11 +10,11 @@ When you use the normal **Reroll** button, RollEverything refreshes:
 - **Vouchers** — every Voucher card currently displayed in the shop is replaced.
 - **Booster Packs** — every Booster Pack still displayed in the shop is replaced.
 
-Already-opened Booster Pack slots stay used; the mod only rerolls packs that are still visible. If a Voucher has already been redeemed and is no longer in the shop, it is not brought back.
+Rerolling also refills shop slots that were emptied by purchases. If you have already opened a Booster Pack or redeemed the shop Voucher, pressing Reroll generates fresh stock for those slots instead of leaving them empty or restoring the exact item you bought.
 
 ## Cost and vanilla behavior
 
-RollEverything reuses the game's existing reroll button and wraps `G.FUNCS.reroll_shop`. The original handler still controls the reroll cost, free rerolls, reroll statistics, sounds, and Joker `reroll_shop` callbacks. The mod adds replacement generation for the other shop areas without charging a second time.
+RollEverything reuses the game's existing reroll button and wraps `G.FUNCS.reroll_shop`. The original handler still controls the reroll cost, free rerolls, reroll statistics, sounds, and Joker `reroll_shop` callbacks. The mod adds replacement generation for the other shop areas without charging a second time. It restocks both Booster Pack positions and the ante Voucher slot, including slots emptied by a previous purchase.
 
 ## Requirements
 
@@ -51,4 +51,4 @@ Because the mod wraps `G.FUNCS.reroll_shop`, another mod that replaces that same
 
 ## Status
 
-Version **0.1.0** is the initial implementation. It has been added to the repository, but still needs an in-game test with the current Balatro and Steamodded versions.
+Version **0.1.0** is the initial implementation. It has been added to the repository, but still needs an in-game test with the current Balatro and Steamodded versions. The current development update also changes rerolling to restock purchased Voucher and Booster slots.
