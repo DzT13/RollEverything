@@ -7,14 +7,24 @@ A Balatro / Steamodded mod that makes the existing shop reroll refresh the full 
 When you use the normal **Reroll** button, RollEverything refreshes:
 
 - **Jokers** — handled by Balatro's original reroll function.
-- **Vouchers** — every Voucher card currently displayed in the shop is replaced.
-- **Booster Packs** — every Booster Pack still displayed in the shop is replaced.
+- **Vouchers** — the ante Voucher stock is regenerated, including slots emptied by purchases.
+- **Booster Packs** — both shop positions are regenerated, including positions emptied by opening a pack.
 
-Rerolling also refills shop slots that were emptied by purchases. If you have already opened a Booster Pack or redeemed the shop Voucher, pressing Reroll generates fresh stock for those slots instead of leaving them empty or restoring the exact item you bought.
+Purchased ante Voucher slots are also restocked in the next shop after a non-boss blind. Any Voucher that was not purchased is kept, rather than replaced or duplicated. At a boss transition, Steamodded's normal next-ante Voucher progression is left alone.
 
 ## Cost and vanilla behavior
 
-RollEverything reuses the game's existing reroll button and wraps `G.FUNCS.reroll_shop`. The original handler still controls the reroll cost, free rerolls, reroll statistics, sounds, and Joker `reroll_shop` callbacks. The mod adds replacement generation for the other shop areas without charging a second time. It restocks both Booster Pack positions and the ante Voucher slot, including slots emptied by a previous purchase.
+RollEverything reuses the game's existing reroll button and wraps `G.FUNCS.reroll_shop`. The original handler still controls the reroll cost, free rerolls, reroll statistics, sounds, and Joker `reroll_shop` callbacks. The mod refreshes the other shop areas without charging a second time.
+
+## Voucher state and compatibility
+
+Steamodded stores the current ante Voucher stock as an array with a `.spawn` lookup table. RollEverything preserves that structure at all times.
+
+Voucher generation uses Steamodded's `SMODS.get_next_vouchers()` helper one slot at a time, following the approach used by the reference Voucher-restock mod. This prevents the restock operation from requesting more cards than there are available pool entries, avoids repeating the old visible Voucher stock, and keeps purchased slots distinct from unpurchased ones.
+
+When a shop Voucher is redeemed, RollEverything records the consumed slot. At the next non-boss shop transition it keeps unpurchased Vouchers and generates replacements only for purchased slots. If the player uses the normal reroll first, the full Voucher area is refreshed and the pending restock is cleared to prevent a duplicate replacement.
+
+The mod also repairs an invalid Voucher state written by RollEverything v0.1.1 when an affected save next enters the shop.
 
 ## Requirements
 
@@ -41,9 +51,9 @@ Mods/
 
 ## Development notes
 
-The mod follows the official [SMODS Making Your First Mod guide](https://docs.smods.dev/Guides/Your-First-Mod/) and the current [SMODS metadata format](https://docs.smods.dev/API%20Documentation/Mod-Metadata/).
+The implementation follows the official [SMODS Making Your First Mod guide](https://docs.smods.dev/Guides/Your-First-Mod/) and the current [SMODS metadata format](https://docs.smods.dev/API%20Documentation/Mod-Metadata/).
 
-The implementation intentionally uses the existing reroll button rather than creating a second UI button. On current Steamodded versions it uses `SMODS.get_next_vouchers()` and `SMODS.add_voucher_to_shop()` so `G.GAME.current_round.voucher` keeps its required array-plus-`spawn` table structure. It also repairs the invalid Voucher state written by v0.1.1 when an affected save next enters the shop. A vanilla fallback remains for environments without those helpers. Booster selection uses `get_pack('shop_pack')`, and the existing shop CardAreas are reused.
+Booster selection uses `get_pack('shop_pack')`, and the existing shop CardAreas are reused. Voucher Tag cards are handled separately from the ante Voucher state because they add physical shop slots without belonging to Steamodded's `current_round.voucher` array.
 
 ## Compatibility
 
@@ -51,4 +61,4 @@ Because the mod wraps `G.FUNCS.reroll_shop`, another mod that replaces that same
 
 ## Status
 
-Version **0.1.2** fixes Steamodded Voucher-state compatibility. Version **0.1.1** introduced the purchased-slot restock behavior. It has been added to the repository, but still needs an in-game test with the current Balatro and Steamodded versions. The current development update also changes rerolling to restock purchased Voucher and Booster slots.
+Version **0.1.3** integrates the reference Voucher-restock approach and retains the full-shop reroll feature. It is ready for in-game testing; the current version has not yet been tested in Balatro.
