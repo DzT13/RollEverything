@@ -2,14 +2,16 @@
   "id": "RollEverything",
   "name": "Roll Everything",
   "display_name": "Roll Everything",
-  "author": ["DzT13"],
+  "author": [
+    "DzT13"
+  ],
   "description": "Reroll Jokers, Vouchers, and visible Booster Packs with the normal shop reroll.",
   "prefix": "roll_everything",
   "main_file": "main.lua",
   "priority": 0,
   "badge_colour": "3B82F6",
   "badge_text_colour": "FFFFFF",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "dependencies": [
     "Steamodded (>=1.*)"
   ]
