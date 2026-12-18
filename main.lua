@@ -21,9 +21,102 @@ local function reroll_shop_vouchers()
         return
     end
 
-    -- Keep old Voucher cards in the area while choosing replacements.
-    -- get_current_pool('Voucher') checks the shop area to avoid duplicates.
     local old_cards = snapshot_cards(area)
+    local old_card_limit = (area.config and area.config.card_limit) or #old_cards
+
+    -- Steamodded stores Voucher stock as an array plus a .spawn lookup table.
+    -- Never replace that state with a single string key: the SMODS shop patch
+    -- iterates G.GAME.current_round.voucher.spawn when the next shop is built.
+    if SMODS
+        and type(SMODS.get_next_vouchers) == 'function'
+        and type(SMODS.add_voucher_to_shop) == 'function' then
+
+        local configured_slots = (G.GAME.starting_params and G.GAME.starting_params.vouchers_in_shop) or 1
+        configured_slots = configured_slots + ((G.GAME.modifiers and G.GAME.modifiers.extra_vouchers) or 0)
+
+        -- Voucher Tag adds a physical slot to the area. card_limit remains
+        -- increased after the tagged Voucher is purchased, so retain that slot.
+        local desired_slots = math.max(configured_slots, old_card_limit, #old_cards)
+        local extra_tag_slots = math.max(0, desired_slots - configured_slots)
+
+        -- Keep the old cards in the area while selecting replacements so the
+        -- vanilla pool excludes the stock that is about to be rerolled.
+        local new_voucher_state = SMODS.get_next_vouchers({spawn = {}})
+        if type(new_voucher_state) ~= 'table' then
+            print('[RollEverything] SMODS.get_next_vouchers did not return a Voucher state table.')
+            return
+        end
+        new_voucher_state.spawn = new_voucher_state.spawn or {}
+
+        -- Select Voucher Tag extras through the tag pool and record them
+        -- separately from the ante Voucher list managed by Steamodded.
+        local tag_voucher_keys = {}
+        if extra_tag_slots > 0 and type(get_next_voucher_key) == 'function' then
+            G.ARGS = G.ARGS or {}
+            local previous_tag_pool = G.ARGS.voucher_tag
+            G.ARGS.voucher_tag = {}
+
+            for _, key in ipairs(new_voucher_state) do
+                G.ARGS.voucher_tag[key] = true
+            end
+
+            for _ = 1, extra_tag_slots do
+                local key = get_next_voucher_key(true)
+                if key and key ~= 'UNAVAILABLE' and G.P_CENTERS[key] then
+                    tag_voucher_keys[#tag_voucher_keys + 1] = key
+                    G.ARGS.voucher_tag[key] = true
+                end
+            end
+
+            G.ARGS.voucher_tag = previous_tag_pool
+        end
+
+        -- Remove the previous cards only after all replacement keys have
+        -- been selected.
+        for _, old_card in ipairs(old_cards) do
+            local removed_card = area:remove_card(old_card)
+            if removed_card then
+                removed_card:remove()
+            end
+        end
+
+        -- Keep Steamodded's expected table state intact for shop loading,
+        -- voucher redemption, save/load, and other mods.
+        G.GAME.current_round.voucher = new_voucher_state
+
+        for _, key in ipairs(new_voucher_state) do
+            if new_voucher_state.spawn[key] and G.P_CENTERS[key] then
+                SMODS.add_voucher_to_shop(key, true)
+            end
+        end
+
+        -- Rebuild any extra Voucher Tag slots without treating them as the
+        -- ante Voucher entries in Steamodded's voucher state.
+        for _, key in ipairs(tag_voucher_keys) do
+            local card = Card(
+                area.T.x + area.T.w / 2,
+                area.T.y,
+                G.CARD_W,
+                G.CARD_H,
+                G.P_CARDS.empty,
+                G.P_CENTERS[key],
+                {
+                    bypass_discovery_center = true,
+                    bypass_discovery_ui = true
+                }
+            )
+
+            card.from_tag = true
+            create_shop_card_ui(card, 'Voucher', area)
+            card:start_materialize()
+            area:emplace(card)
+        end
+
+        area.config.card_limit = math.max(desired_slots, #area.cards)
+        return
+    end
+
+    -- Vanilla fallback for environments without Steamodded's Voucher helpers.
     local extra_voucher_count = 0
     for _, old_card in ipairs(old_cards) do
         if not old_card.shop_voucher then
@@ -31,57 +124,66 @@ local function reroll_shop_vouchers()
         end
     end
 
-    local function create_voucher_card(voucher_key, is_ante_voucher)
-        local voucher_center = voucher_key and G.P_CENTERS[voucher_key]
-        if not voucher_center then
-            return false
+    local function select_tag_vouchers(count)
+        local keys = {}
+        G.ARGS = G.ARGS or {}
+        local previous_tag_pool = G.ARGS.voucher_tag
+        G.ARGS.voucher_tag = {}
+
+        for _ = 1, count do
+            local key = get_next_voucher_key(true)
+            if key and key ~= 'UNAVAILABLE' and G.P_CENTERS[key] then
+                keys[#keys + 1] = key
+                G.ARGS.voucher_tag[key] = true
+            end
         end
 
-        local new_card = Card(
-            area.T.x + area.T.w / 2,
-            area.T.y,
-            G.CARD_W,
-            G.CARD_H,
-            G.P_CARDS.empty,
-            voucher_center,
-            {
-                bypass_discovery_center = true,
-                bypass_discovery_ui = true
-            }
-        )
-
-        new_card.shop_voucher = is_ante_voucher
-        create_shop_card_ui(new_card, 'Voucher', area)
-        new_card:start_materialize()
-        area:emplace(new_card)
-
-        if is_ante_voucher then
-            G.GAME.current_round.voucher = voucher_key
-        end
-
-        return true
+        G.ARGS.voucher_tag = previous_tag_pool
+        return keys
     end
 
-    -- Always stock the regular ante Voucher slot, even if the previous
-    -- Voucher was already redeemed before the player pressed Reroll.
     local voucher_key = get_next_voucher_key()
-    create_voucher_card(voucher_key, true)
+    local tag_voucher_keys = select_tag_vouchers(extra_voucher_count)
 
-    -- Preserve any additional Voucher Tag slots, but give each a new card.
-    -- Creating each card before selecting the next one lets the vanilla pool
-    -- see the previous replacement and avoid duplicate stock.
-    for _ = 1, extra_voucher_count do
-        local extra_voucher_key = get_next_voucher_key(true)
-        create_voucher_card(extra_voucher_key, false)
-    end
-
-    -- Remove the old stock only after replacement selection is complete.
     for _, old_card in ipairs(old_cards) do
         local removed_card = area:remove_card(old_card)
         if removed_card then
             removed_card:remove()
         end
     end
+
+    local function create_voucher_card(key, is_ante_voucher, from_tag)
+        local center = key and G.P_CENTERS[key]
+        if not center then return end
+
+        local card = Card(
+            area.T.x + area.T.w / 2,
+            area.T.y,
+            G.CARD_W,
+            G.CARD_H,
+            G.P_CARDS.empty,
+            center,
+            {
+                bypass_discovery_center = true,
+                bypass_discovery_ui = true
+            }
+        )
+
+        card.shop_voucher = is_ante_voucher or nil
+        card.from_tag = from_tag or nil
+        create_shop_card_ui(card, 'Voucher', area)
+        card:start_materialize()
+        area:emplace(card)
+    end
+
+    G.GAME.current_round.voucher = voucher_key
+    create_voucher_card(voucher_key, true, false)
+
+    for _, key in ipairs(tag_voucher_keys) do
+        create_voucher_card(key, false, true)
+    end
+
+    area.config.card_limit = math.max(old_card_limit, #area.cards)
 end
 
 local function reroll_shop_boosters()
