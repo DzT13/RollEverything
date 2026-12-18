@@ -123,8 +123,5 @@ if type(vanilla_reroll_shop) == 'function' then
         return result
     end
 else
-    sendWarnMessage(
-        'Could not find G.FUNCS.reroll_shop; RollEverything was not able to install its reroll hook.',
-        'RollEverything'
-    )
+    print('[RollEverything] Could not find G.FUNCS.reroll_shop; the full-shop reroll hook was not installed.')
 end
