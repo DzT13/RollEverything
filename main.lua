@@ -30,8 +30,8 @@ local function reroll_shop_vouchers()
         local voucher_key = get_next_voucher_key()
         local voucher_center = voucher_key and G.P_CENTERS[voucher_key]
 
-        -- A run can eventually exhaust its available voucher pool. In that
-        -- case, leave the existing card alone instead of removing it.
+        -- If the pool does not resolve to a registered center, keep the
+        -- existing card instead of removing it.
         if voucher_center then
             local new_card = Card(
                 area.T.x + area.T.w / 2,
