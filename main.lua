@@ -1,6 +1,10 @@
 -- RollEverything
 -- Extends the vanilla shop reroll so Jokers, Vouchers, and visible Booster Packs
 -- are refreshed by the same button and at the same reroll cost.
+--
+-- Voucher stock is stored using Steamodded's array + spawn-map format. The
+-- one-at-a-time helper below is adapted from the reference Voucher-restock mod
+-- so bought and unbought slots can be handled without corrupting that state.
 
 local function snapshot_cards(area)
     local cards = {}
@@ -15,6 +19,18 @@ local function snapshot_cards(area)
     return cards
 end
 
+local function configured_voucher_slots()
+    local game = G and G.GAME
+    if not game then return 1 end
+
+    local params = game.starting_params or {}
+    local modifiers = game.modifiers or {}
+    local base_slots = tonumber(params.vouchers_in_shop) or 1
+    local extra_slots = tonumber(modifiers.extra_vouchers) or 0
+
+    return math.max(1, base_slots + extra_slots)
+end
+
 local function ensure_smods_voucher_state()
     if not (G and G.GAME and G.GAME.current_round
         and SMODS and type(SMODS.get_next_vouchers) == 'function') then
@@ -24,9 +40,15 @@ local function ensure_smods_voucher_state()
     local voucher_state = G.GAME.current_round.voucher
     if type(voucher_state) ~= 'table' or type(voucher_state.spawn) ~= 'table' then
         -- v0.1.1 could save a single Voucher key where Steamodded expects
-        -- { [1] = key, spawn = { [key] = true } }. Repair old run saves before
-        -- Steamodded's shop patch calls pairs(voucher_state.spawn).
-        G.GAME.current_round.voucher = SMODS.get_next_vouchers()
+        -- { [1] = key, spawn = { [key] = true } }. Repair affected saves before
+        -- Steamodded's shop patch iterates voucher_state.spawn.
+        local ok, repaired_state = pcall(SMODS.get_next_vouchers)
+        if not ok or type(repaired_state) ~= 'table' then
+            repaired_state = { spawn = {} }
+            print('[RollEverything] Could not regenerate the saved Voucher state; created an empty safe state.')
+        end
+        repaired_state.spawn = type(repaired_state.spawn) == 'table' and repaired_state.spawn or {}
+        G.GAME.current_round.voucher = repaired_state
         print('[RollEverything] Repaired an invalid saved Steamodded Voucher state.')
     end
 end
@@ -40,136 +62,225 @@ if Game and type(Game.update_shop) == 'function' then
     end
 end
 
+local function can_roll_voucher(dest)
+    if type(get_current_pool) ~= 'function' then return false end
+
+    local ok, pool = pcall(get_current_pool, 'Voucher')
+    if not ok or type(pool) ~= 'table' then return false end
+
+    for _, key in ipairs(pool) do
+        if key ~= 'UNAVAILABLE' and not (dest.spawn and dest.spawn[key]) then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Append exactly one new ante Voucher to dest. Temporarily limiting the helper
+-- to one open slot prevents it from filling beyond the number we still need.
+local function roll_one_voucher_into(dest)
+    if not (SMODS and type(SMODS.get_next_vouchers) == 'function') then
+        return nil
+    end
+
+    dest.spawn = type(dest.spawn) == 'table' and dest.spawn or {}
+    if not can_roll_voucher(dest) then return nil end
+
+    local game = G.GAME
+    local params = game and game.starting_params
+    if type(params) ~= 'table' then return nil end
+
+    local modifiers = game.modifiers
+    local old_slots = params.vouchers_in_shop
+    local old_extra = modifiers and modifiers.extra_vouchers
+    local before = #dest
+
+    params.vouchers_in_shop = before + 1
+    if modifiers then modifiers.extra_vouchers = 0 end
+
+    local ok, err = pcall(SMODS.get_next_vouchers, dest)
+
+    -- Restore global run settings even when Steamodded's helper errors.
+    params.vouchers_in_shop = old_slots
+    if modifiers then modifiers.extra_vouchers = old_extra end
+
+    if not ok then
+        if type(sendErrorMessage) == 'function' then
+            sendErrorMessage(tostring(err), 'RollEverything')
+        else
+            print('[RollEverything] Voucher generation failed: ' .. tostring(err))
+        end
+        return nil
+    end
+
+    if #dest <= before then return nil end
+
+    local key = dest[#dest]
+    -- Keep our state safe even if a helper implementation appends without
+    -- marking the key in the spawn lookup.
+    dest.spawn[key] = true
+    return key
+end
+
+local function copy_unbought_voucher_state()
+    ensure_smods_voucher_state()
+
+    local source = G.GAME.current_round and G.GAME.current_round.voucher or {}
+    local kept = { spawn = {} }
+    local bought = 0
+
+    if type(source) == 'table' then
+        for _, key in ipairs(source) do
+            if source.spawn and source.spawn[key] then
+                kept[#kept + 1] = key
+                kept.spawn[key] = true
+            else
+                -- Steamodded clears the spawn flag for a redeemed Voucher.
+                bought = bought + 1
+            end
+        end
+    end
+
+    return kept, bought
+end
+
+-- Restock only purchased ante Voucher slots for the next shop. Unbought
+-- Vouchers remain in the state and are not duplicated or replaced.
+local function restock_bought_voucher_slots()
+    local kept, bought = copy_unbought_voucher_state()
+    local room = math.max(0, configured_voucher_slots() - #kept)
+    local needed = math.min(bought, room)
+
+    for _ = 1, needed do
+        if not roll_one_voucher_into(kept) then break end
+    end
+
+    G.GAME.current_round.voucher = kept
+end
+
+-- Detect purchases so the next shop can replace only the consumed Voucher slot.
+local redeem_ref = Card and Card.redeem
+if type(redeem_ref) == 'function' then
+    function Card:redeem()
+        local bought_shop_voucher = self.ability
+            and self.ability.set == 'Voucher'
+            and self.shop_voucher
+
+        redeem_ref(self)
+
+        if bought_shop_voucher and G.GAME then
+            G.GAME.roll_everything_voucher_restock = true
+        end
+    end
+end
+
+-- Run after the vanilla end_round work has queued its own events, and before
+-- the next shop is built. A boss transition already advances the Voucher tier.
+local end_round_ref = end_round
+if type(end_round_ref) == 'function' then
+    function end_round()
+        end_round_ref()
+
+        if not (G and G.E_MANAGER and type(Event) == 'function') then return end
+
+        G.E_MANAGER:add_event(Event({
+            trigger = 'immediate',
+            blocking = false,
+            func = function()
+                if not G.GAME or G.STATE == G.STATES.GAME_OVER then
+                    return true
+                end
+
+                local is_boss = G.GAME.blind
+                    and G.GAME.blind.get_type
+                    and G.GAME.blind:get_type() == 'Boss'
+
+                if is_boss then
+                    G.GAME.roll_everything_voucher_restock = nil
+                    return true
+                end
+
+                if not G.GAME.roll_everything_voucher_restock then
+                    return true
+                end
+
+                G.GAME.roll_everything_voucher_restock = nil
+                restock_bought_voucher_slots()
+                return true
+            end
+        }))
+    end
+end
+
 local function reroll_shop_vouchers()
     local area = G.shop_vouchers
     if not area or not area.cards or not area.T then
-        return
+        return false
+    end
+
+    if not (SMODS
+        and type(SMODS.get_next_vouchers) == 'function'
+        and type(SMODS.add_voucher_to_shop) == 'function') then
+        print('[RollEverything] Steamodded Voucher helpers are unavailable; Voucher reroll was skipped safely.')
+        return false
     end
 
     local old_cards = snapshot_cards(area)
     local old_card_limit = (area.config and area.config.card_limit) or #old_cards
+    local ante_slots = configured_voucher_slots()
 
-    -- Steamodded stores Voucher stock as an array plus a .spawn lookup table.
-    -- Never replace that state with a single string key: the SMODS shop patch
-    -- iterates G.GAME.current_round.voucher.spawn when the next shop is built.
-    if SMODS
-        and type(SMODS.get_next_vouchers) == 'function'
-        and type(SMODS.add_voucher_to_shop) == 'function' then
+    -- Voucher Tag adds physical slots outside the ante Voucher state. Preserve
+    -- those slots separately so they do not pollute Steamodded's saved array.
+    local desired_slots = math.max(ante_slots, old_card_limit, #old_cards)
+    local extra_tag_slots = math.max(0, desired_slots - ante_slots)
 
-        local configured_slots = (G.GAME.starting_params and G.GAME.starting_params.vouchers_in_shop) or 1
-        configured_slots = configured_slots + ((G.GAME.modifiers and G.GAME.modifiers.extra_vouchers) or 0)
-
-        -- Voucher Tag adds a physical slot to the area. card_limit remains
-        -- increased after the tagged Voucher is purchased, so retain that slot.
-        local desired_slots = math.max(configured_slots, old_card_limit, #old_cards)
-        local extra_tag_slots = math.max(0, desired_slots - configured_slots)
-
-        -- Keep the old cards in the area while selecting replacements so the
-        -- vanilla pool excludes the stock that is about to be rerolled.
-        local new_voucher_state = SMODS.get_next_vouchers({spawn = {}})
-        if type(new_voucher_state) ~= 'table' then
-            print('[RollEverything] SMODS.get_next_vouchers did not return a Voucher state table.')
-            return
-        end
-        new_voucher_state.spawn = new_voucher_state.spawn or {}
-
-        -- Select Voucher Tag extras through the tag pool and record them
-        -- separately from the ante Voucher list managed by Steamodded.
-        local tag_voucher_keys = {}
-        if extra_tag_slots > 0 and type(get_next_voucher_key) == 'function' then
-            G.ARGS = G.ARGS or {}
-            local previous_tag_pool = G.ARGS.voucher_tag
-            G.ARGS.voucher_tag = {}
-
-            for _, key in ipairs(new_voucher_state) do
-                G.ARGS.voucher_tag[key] = true
-            end
-
-            for _ = 1, extra_tag_slots do
-                local key = get_next_voucher_key(true)
-                if key and key ~= 'UNAVAILABLE' and G.P_CENTERS[key] then
-                    tag_voucher_keys[#tag_voucher_keys + 1] = key
-                    G.ARGS.voucher_tag[key] = true
-                end
-            end
-
-            G.ARGS.voucher_tag = previous_tag_pool
-        end
-
-        -- Remove the previous cards only after all replacement keys have
-        -- been selected.
-        for _, old_card in ipairs(old_cards) do
-            local removed_card = area:remove_card(old_card)
-            if removed_card then
-                removed_card:remove()
-            end
-        end
-
-        -- Keep Steamodded's expected table state intact for shop loading,
-        -- voucher redemption, save/load, and other mods.
-        G.GAME.current_round.voucher = new_voucher_state
-
-        for _, key in ipairs(new_voucher_state) do
-            if new_voucher_state.spawn[key] and G.P_CENTERS[key] then
-                SMODS.add_voucher_to_shop(key, true)
-            end
-        end
-
-        -- Rebuild any extra Voucher Tag slots without treating them as the
-        -- ante Voucher entries in Steamodded's voucher state.
-        for _, key in ipairs(tag_voucher_keys) do
-            local card = Card(
-                area.T.x + area.T.w / 2,
-                area.T.y,
-                G.CARD_W,
-                G.CARD_H,
-                G.P_CARDS.empty,
-                G.P_CENTERS[key],
-                {
-                    bypass_discovery_center = true,
-                    bypass_discovery_ui = true
-                }
-            )
-
-            card.from_tag = true
-            create_shop_card_ui(card, 'Voucher', area)
-            card:start_materialize()
-            area:emplace(card)
-        end
-
-        area.config.card_limit = math.max(desired_slots, #area.cards)
-        return
-    end
-
-    -- Vanilla fallback for environments without Steamodded's Voucher helpers.
-    local extra_voucher_count = 0
+    -- Seed the temporary spawn map with the old visible stock. That prevents
+    -- a newly rolled Voucher from being identical to one it is replacing.
+    local selection_state = { spawn = {} }
     for _, old_card in ipairs(old_cards) do
-        if not old_card.shop_voucher then
-            extra_voucher_count = extra_voucher_count + 1
-        end
+        local key = old_card.config and old_card.config.center_key
+        if key then selection_state.spawn[key] = true end
     end
 
-    local function select_tag_vouchers(count)
-        local keys = {}
+    -- Use the reference mod's one-at-a-time generation strategy. The helper
+    -- stops cleanly when the available Voucher pool is exhausted.
+    for _ = 1, ante_slots do
+        if not roll_one_voucher_into(selection_state) then break end
+    end
+
+    -- The temporary state also contains excluded old keys. Strip those from
+    -- the saved state, retaining only the newly selected array entries.
+    local new_voucher_state = { spawn = {} }
+    for _, key in ipairs(selection_state) do
+        new_voucher_state[#new_voucher_state + 1] = key
+        new_voucher_state.spawn[key] = true
+    end
+
+    -- Select Voucher Tag extras independently and avoid duplicating any new
+    -- ante Voucher selected above.
+    local tag_voucher_keys = {}
+    if extra_tag_slots > 0 and type(get_next_voucher_key) == 'function' then
         G.ARGS = G.ARGS or {}
         local previous_tag_pool = G.ARGS.voucher_tag
         G.ARGS.voucher_tag = {}
 
-        for _ = 1, count do
+        for _, key in ipairs(new_voucher_state) do
+            G.ARGS.voucher_tag[key] = true
+        end
+
+        for _ = 1, extra_tag_slots do
             local key = get_next_voucher_key(true)
             if key and key ~= 'UNAVAILABLE' and G.P_CENTERS[key] then
-                keys[#keys + 1] = key
+                tag_voucher_keys[#tag_voucher_keys + 1] = key
                 G.ARGS.voucher_tag[key] = true
             end
         end
 
         G.ARGS.voucher_tag = previous_tag_pool
-        return keys
     end
 
-    local voucher_key = get_next_voucher_key()
-    local tag_voucher_keys = select_tag_vouchers(extra_voucher_count)
-
+    -- Select all replacements first; only then remove the previous cards.
     for _, old_card in ipairs(old_cards) do
         local removed_card = area:remove_card(old_card)
         if removed_card then
@@ -177,38 +288,43 @@ local function reroll_shop_vouchers()
         end
     end
 
-    local function create_voucher_card(key, is_ante_voucher, from_tag)
-        local center = key and G.P_CENTERS[key]
-        if not center then return end
+    -- Keep Steamodded's array + spawn state intact for redemption, save/load,
+    -- future shop construction, and compatibility with other mods.
+    G.GAME.current_round.voucher = new_voucher_state
 
+    for _, key in ipairs(new_voucher_state) do
+        if new_voucher_state.spawn[key] and G.P_CENTERS[key] then
+            SMODS.add_voucher_to_shop(key, true)
+        end
+    end
+
+    -- Voucher Tag cards are not part of current_round.voucher.
+    for _, key in ipairs(tag_voucher_keys) do
         local card = Card(
             area.T.x + area.T.w / 2,
             area.T.y,
             G.CARD_W,
             G.CARD_H,
             G.P_CARDS.empty,
-            center,
+            G.P_CENTERS[key],
             {
                 bypass_discovery_center = true,
                 bypass_discovery_ui = true
             }
         )
 
-        card.shop_voucher = is_ante_voucher or nil
-        card.from_tag = from_tag or nil
+        card.from_tag = true
         create_shop_card_ui(card, 'Voucher', area)
         card:start_materialize()
         area:emplace(card)
     end
 
-    G.GAME.current_round.voucher = voucher_key
-    create_voucher_card(voucher_key, true, false)
+    area.config.card_limit = math.max(desired_slots, #area.cards)
 
-    for _, key in ipairs(tag_voucher_keys) do
-        create_voucher_card(key, false, true)
-    end
-
-    area.config.card_limit = math.max(old_card_limit, #area.cards)
+    -- This reroll has now refreshed the purchased slot too; do not restock it
+    -- a second time when the next shop is generated.
+    G.GAME.roll_everything_voucher_restock = nil
+    return true
 end
 
 local function reroll_shop_boosters()
