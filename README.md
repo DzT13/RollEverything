@@ -43,7 +43,7 @@ Mods/
 
 The mod follows the official [SMODS Making Your First Mod guide](https://docs.smods.dev/Guides/Your-First-Mod/) and the current [SMODS metadata format](https://docs.smods.dev/API%20Documentation/Mod-Metadata/).
 
-The implementation intentionally uses the existing reroll button rather than creating a second UI button. It relies on vanilla shop functions such as `get_next_voucher_key()`, `get_pack('shop_pack')`, `create_shop_card_ui()`, and the existing shop CardAreas.
+The implementation intentionally uses the existing reroll button rather than creating a second UI button. On current Steamodded versions it uses `SMODS.get_next_vouchers()` and `SMODS.add_voucher_to_shop()` so `G.GAME.current_round.voucher` keeps its required array-plus-`spawn` table structure. A vanilla fallback remains for environments without those helpers. Booster selection uses `get_pack('shop_pack')`, and the existing shop CardAreas are reused.
 
 ## Compatibility
 
@@ -51,4 +51,4 @@ Because the mod wraps `G.FUNCS.reroll_shop`, another mod that replaces that same
 
 ## Status
 
-Version **0.1.1** includes the purchased-slot restock fix. It has been added to the repository, but still needs an in-game test with the current Balatro and Steamodded versions. The current development update also changes rerolling to restock purchased Voucher and Booster slots.
+Version **0.1.2** fixes Steamodded Voucher-state compatibility. Version **0.1.1** introduced the purchased-slot restock behavior. It has been added to the repository, but still needs an in-game test with the current Balatro and Steamodded versions. The current development update also changes rerolling to restock purchased Voucher and Booster slots.
