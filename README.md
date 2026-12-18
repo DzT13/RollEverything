@@ -51,4 +51,4 @@ Because the mod wraps `G.FUNCS.reroll_shop`, another mod that replaces that same
 
 ## Status
 
-Version **0.1.0** is the initial implementation. It has been added to the repository, but still needs an in-game test with the current Balatro and Steamodded versions. The current development update also changes rerolling to restock purchased Voucher and Booster slots.
+Version **0.1.1** includes the purchased-slot restock fix. It has been added to the repository, but still needs an in-game test with the current Balatro and Steamodded versions. The current development update also changes rerolling to restock purchased Voucher and Booster slots.
