@@ -1,0 +1,130 @@
+-- RollEverything
+-- Extends the vanilla shop reroll so Jokers, Vouchers, and visible Booster Packs
+-- are refreshed by the same button and at the same reroll cost.
+
+local function snapshot_cards(area)
+    local cards = {}
+    if not area or not area.cards then
+        return cards
+    end
+
+    for _, card in ipairs(area.cards) do
+        cards[#cards + 1] = card
+    end
+
+    return cards
+end
+
+local function reroll_shop_vouchers()
+    local area = G.shop_vouchers
+    if not area or not area.cards or not area.T then
+        return
+    end
+
+    -- Keep the old cards in the area while choosing replacements. The vanilla
+    -- voucher pool checks G.shop_vouchers to avoid offering the same voucher
+    -- more than once in the shop.
+    local old_cards = snapshot_cards(area)
+
+    for _, old_card in ipairs(old_cards) do
+        local voucher_key = get_next_voucher_key()
+        local voucher_center = voucher_key and G.P_CENTERS[voucher_key]
+
+        -- A run can eventually exhaust its available voucher pool. In that
+        -- case, leave the existing card alone instead of removing it.
+        if voucher_center then
+            local new_card = Card(
+                area.T.x + area.T.w / 2,
+                area.T.y,
+                G.CARD_W,
+                G.CARD_H,
+                G.P_CARDS.empty,
+                voucher_center,
+                {
+                    bypass_discovery_center = true,
+                    bypass_discovery_ui = true
+                }
+            )
+
+            new_card.shop_voucher = old_card.shop_voucher
+            create_shop_card_ui(new_card, 'Voucher', area)
+            new_card:start_materialize()
+
+            area:remove_card(old_card)
+            old_card:remove()
+            area:emplace(new_card)
+
+            -- The normal ante voucher is tracked separately from the card
+            -- area, so keep the saved round state in sync with the new card.
+            if new_card.shop_voucher then
+                G.GAME.current_round.voucher = voucher_key
+            end
+        end
+    end
+end
+
+local function reroll_shop_boosters()
+    local area = G.shop_booster
+    if not area or not area.cards or not area.T then
+        return
+    end
+
+    G.GAME.current_round.used_packs = G.GAME.current_round.used_packs or {}
+
+    -- Only refresh packs that are still visible. A pack that has already been
+    -- opened is marked USED by the game and should not be brought back.
+    local old_cards = snapshot_cards(area)
+
+    for index, old_card in ipairs(old_cards) do
+        local pack_center = get_pack('shop_pack')
+
+        if pack_center and pack_center.key and G.P_CENTERS[pack_center.key] then
+            local pack_position = (old_card.ability and old_card.ability.booster_pos) or index
+            local new_card = Card(
+                area.T.x + area.T.w / 2,
+                area.T.y,
+                G.CARD_W * 1.27,
+                G.CARD_H * 1.27,
+                G.P_CARDS.empty,
+                G.P_CENTERS[pack_center.key],
+                {
+                    bypass_discovery_center = true,
+                    bypass_discovery_ui = true
+                }
+            )
+
+            create_shop_card_ui(new_card, 'Booster', area)
+            new_card.ability.booster_pos = pack_position
+            new_card:start_materialize()
+
+            area:remove_card(old_card)
+            old_card:remove()
+            G.GAME.current_round.used_packs[pack_position] = pack_center.key
+            area:emplace(new_card)
+        end
+    end
+end
+
+-- Use the existing button so vanilla handles payment, free rerolls, reroll
+-- statistics, sounds, and Joker callbacks exactly as usual.
+local vanilla_reroll_shop = G.FUNCS.reroll_shop
+
+if type(vanilla_reroll_shop) == 'function' then
+    G.FUNCS.reroll_shop = function(e)
+        local result = vanilla_reroll_shop(e)
+
+        -- The vanilla handler queues the Joker replacement in the event
+        -- manager. Refreshing these areas here leaves that behavior untouched.
+        if G.GAME and G.GAME.current_round then
+            reroll_shop_vouchers()
+            reroll_shop_boosters()
+        end
+
+        return result
+    end
+else
+    sendWarnMessage(
+        'Could not find G.FUNCS.reroll_shop; RollEverything was not able to install its reroll hook.',
+        'RollEverything'
+    )
+end
