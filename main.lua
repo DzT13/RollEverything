@@ -70,24 +70,50 @@ local function reroll_shop_boosters()
         return
     end
 
-    G.GAME.current_round.used_packs = G.GAME.current_round.used_packs or {}
+    -- used_packs is the source of truth for the two vanilla Booster slots.
+    -- A purchased pack is marked 'USED' before it leaves G.shop_booster.
+    -- Rebuild every available slot from this state instead of relying on
+    -- #area.cards, which shrinks whenever a pack is opened.
+    local used_packs = G.GAME.current_round.used_packs or {}
+    G.GAME.current_round.used_packs = used_packs
 
-    -- Only refresh packs that are still visible. A pack that has already been
-    -- opened is marked USED by the game and should not be brought back.
+    local replacement_keys = {}
+    for pack_position = 1, 2 do
+        if used_packs[pack_position] ~= 'USED' then
+            local pack_center = get_pack('shop_pack')
+
+            if pack_center and pack_center.key and G.P_CENTERS[pack_center.key] then
+                replacement_keys[pack_position] = pack_center.key
+            elseif used_packs[pack_position] and G.P_CENTERS[used_packs[pack_position]] then
+                -- If the pack pool is temporarily empty, retain the current
+                -- pack instead of silently deleting an available shop slot.
+                replacement_keys[pack_position] = used_packs[pack_position]
+            end
+        end
+    end
+
+    -- Clear only cards that are still in the shop. Purchased packs have
+    -- already left this area and their 'USED' slot markers are preserved.
     local old_cards = snapshot_cards(area)
+    for _, old_card in ipairs(old_cards) do
+        local removed_card = area:remove_card(old_card)
+        if removed_card then
+            removed_card:remove()
+        end
+    end
 
-    for index, old_card in ipairs(old_cards) do
-        local pack_center = get_pack('shop_pack')
-
-        if pack_center and pack_center.key and G.P_CENTERS[pack_center.key] then
-            local pack_position = (old_card.ability and old_card.ability.booster_pos) or index
+    -- Recreate all available positions. A slot marked 'USED' stays empty;
+    -- every other slot receives a new Booster Pack with its original index.
+    for pack_position = 1, 2 do
+        local pack_key = replacement_keys[pack_position]
+        if pack_key and G.P_CENTERS[pack_key] then
             local new_card = Card(
                 area.T.x + area.T.w / 2,
                 area.T.y,
                 G.CARD_W * 1.27,
                 G.CARD_H * 1.27,
                 G.P_CARDS.empty,
-                G.P_CENTERS[pack_center.key],
+                G.P_CENTERS[pack_key],
                 {
                     bypass_discovery_center = true,
                     bypass_discovery_ui = true
@@ -97,11 +123,9 @@ local function reroll_shop_boosters()
             create_shop_card_ui(new_card, 'Booster', area)
             new_card.ability.booster_pos = pack_position
             new_card:start_materialize()
-
-            area:remove_card(old_card)
-            old_card:remove()
-            G.GAME.current_round.used_packs[pack_position] = pack_center.key
             area:emplace(new_card)
+
+            used_packs[pack_position] = pack_key
         end
     end
 end
