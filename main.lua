@@ -15,6 +15,31 @@ local function snapshot_cards(area)
     return cards
 end
 
+local function ensure_smods_voucher_state()
+    if not (G and G.GAME and G.GAME.current_round
+        and SMODS and type(SMODS.get_next_vouchers) == 'function') then
+        return
+    end
+
+    local voucher_state = G.GAME.current_round.voucher
+    if type(voucher_state) ~= 'table' or type(voucher_state.spawn) ~= 'table' then
+        -- v0.1.1 could save a single Voucher key where Steamodded expects
+        -- { [1] = key, spawn = { [key] = true } }. Repair old run saves before
+        -- Steamodded's shop patch calls pairs(voucher_state.spawn).
+        G.GAME.current_round.voucher = SMODS.get_next_vouchers()
+        print('[RollEverything] Repaired an invalid saved Steamodded Voucher state.')
+    end
+end
+
+-- Repair an affected save before vanilla/Steamodded builds the shop UI.
+if Game and type(Game.update_shop) == 'function' then
+    local vanilla_update_shop = Game.update_shop
+    function Game:update_shop(dt)
+        ensure_smods_voucher_state()
+        return vanilla_update_shop(self, dt)
+    end
+end
+
 local function reroll_shop_vouchers()
     local area = G.shop_vouchers
     if not area or not area.cards or not area.T then
